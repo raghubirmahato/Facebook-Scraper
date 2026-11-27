@@ -2,7 +2,7 @@
 
 > **Target:** Facebook-hosted content, scraped through a logged-in account.
 > **Platform:** Node.js v24 (ESM) + Playwright Chromium (headless).
-> **Status:** Ready for live use. 390 automated tests pass (unit, real-browser and command-level integration); `stealth:check` verified in real Chromium.
+> **Status:** Ready for live use. 434 automated tests pass (unit, real-browser, command-level integration and mock-proxy/challenge simulation); `stealth:check` verified in real Chromium.
 
 ## What this delivers
 
@@ -16,8 +16,12 @@ groups, pages) behind an anti-detection injection suite that defeats client-side
 | **WebGL** | `src/stealth/webgl.js` | Vendor/renderer masking per GPU profile (NVIDIA / Intel / Apple), `WEBGL_debug_renderer_info` coherence, no Google/SwiftShader/ANGLE strings |
 | **Audio** | `src/stealth/audio.js` | Dynamic frequency dispersion randomization on `AnalyserNode` fft/time-domain + `AudioBuffer.getChannelData`, micro-noise below perceptual threshold, byte-stable per session |
 | **WebRTC** | `src/stealth/webrtc.js` | Strict public-IP shield: ICE candidate filtering, SDP scrubbing (candidate/c/origin lines), `.local`/RFC1918/link-local/multicast/mDNS rejected, allowedPublicIps allow-list |
-| **Human behavior** | `src/human/` | Bezier mouse paths, variable typing, scroll inertia, reading pauses, per-action jitter |
+| **Human behavior** | `src/human/` | Bezier mouse paths, variable typing, scroll inertia, reading pauses, per-action jitter; activity schedule + cover-traffic planning (`schedule.js`) |
 | **Session store** | `src/session/store.js` | Per-session deterministic fingerprint persisted across runs, profile↔fingerprint↔proxy binding |
+| **Warm-up & trust** | `src/session/warmup.js` | Account-age budget ramp, persistent trust score (challenge decay, daily recovery), effective daily budget |
+| **Proxy health** | `src/daemon/proxy-health.js` | Real egress probing, latency/allow-list scoring, persisted verdicts, healthy-first ranking for rotation |
+| **Risk ledger** | `src/daemon/risk-ledger.js` | Decaying per-profile/proxy/seed detection score with `continue → slow → cool → rotate` advice |
+| **Pacing** | `src/daemon/pacing.js` | Pure `sleep` / `cover` / `harvest` decision from warm-up budget, activity window and session clock |
 | **Scrape engine** | `src/scraper/` | DOM extraction + `/api/graphql/*` interception, generic entity tree-walker, normalize/dedupe by `type:id`, JSONL/CSV export, incremental checkpoint/resume (`src/scraper/checkpoint.js`), retry with jittered backoff (`src/util/retry.js`) |
 | **Daemon** | `src/daemon/` | 24/7 supervisor loop, token-bucket rate limiting, quiet hours, challenge detection + exponential backoff, profile/proxy rotation, watchdog heartbeat, per-cycle crash recovery and browser relaunch |
 
@@ -147,6 +151,8 @@ userDataDir, cookies/storageState, proxy, and health score.
 | `scrape` | Harvest configured targets once (JSONL + CSV + manifest) | `--profile`, `--target <id>`, `--force`, `--dry-run`, `--json` |
 | `daemon` | 24/7 supervisor: cycles, checkpoints, watchdog, challenge handling | `--profile`, `--max-cycles <n>`, `--target <id>`, `--json` |
 | `stealth:check` | Print JSON fingerprint probe report; exit non-zero on any failure | `--profile`, `--json` |
+| `proxy:check` | Probe every proxy, score it (egress/latency/allow-list), rank the pool | `--profile`, `--json` |
+| `status` | Trust, warm-up budget, risk suggestion, proxy health, schedule window | `--profile`, `--json` |
 
 ### `stealth:check` report fields
 
@@ -196,13 +202,13 @@ Launches headless Chromium with the full injection suite and prints a JSON finge
 
 ### `npm test`
 
-390 tests via `node --test`, all running in real headless Chromium or against loopback fixtures (never `facebook.com`):
+434 tests via `node --test`, all running in real headless Chromium, against loopback fixtures, or against a real loopback forward proxy (never `facebook.com`):
 
 | Suite | Coverage |
 |---|---|
-| `tests/unit/` | noise rules (canvas/audio/seed), rate limiter, quiet hours, backoff, challenge classifier, GraphQL walker/normalize, proxy rotation, config validation, logger, human PRNG, checkpoint store, retry/backoff |
+| `tests/unit/` | noise rules (canvas/audio/seed), rate limiter, quiet hours, backoff, challenge classifier, GraphQL walker/normalize, proxy rotation, config validation, logger, human PRNG, checkpoint store, retry/backoff, **proxy-health scoring, warm-up/trust maths, schedule + pacing, risk ledger** |
 | `tests/browser/` | all 4 stealth injections in real page, base hardening (incl. display surface), launch hardening, extractors (DOM fixtures), GraphQL interception, session store, health scoring |
-| `tests/integration/` | `scrape` end to end over loopback (JSONL + CSV + manifest), incremental rerun skips everything, `--force` re-exports, `daemon --max-cycles 1` writes heartbeat + checkpoint, and a hard assertion that no facebook.com request was made |
+| `tests/integration/` | `scrape` end to end over loopback (JSONL + CSV + manifest), incremental rerun skips everything, `--force` re-exports, `daemon --max-cycles 1` writes heartbeat + checkpoint, **`proxy:check` through a real forwarding proxy, a simulated `/checkpoint` interstitial (evidence + risk ledger + trust decay + healthy-proxy rotation), a two-cycle soak with no duplicate output, warm-up budget reporting, and all six command modules loading**; every file asserts no facebook.com request was made |
 
 ## Daemon operation (24/7)
 
@@ -213,16 +219,16 @@ npm run daemon -- --profile primary
 Behavior per cycle:
 
 1. External watchdog heartbeat written first (`.hackdev/daemon-heartbeat`), then a browser health check: a closed page (crashed renderer) is relaunched before any navigation.
-2. Respect quiet hours (if configured).
+2. **Pacing decision** (`sleep` / `cover` / `harvest`) from the warm-up budget, quiet hours, activity window and session clock — outside the window or after a session's planned length the daemon sleeps; with `idleBrowseProbability` it does cover browsing (feed + scroll, no extraction).
 3. Acquire token-bucket rate-limit budget; skip cycle on timeout.
 4. For each enabled target: navigate (with retry) → challenge detection → extract (DOM + GraphQL) → merge/dedupe → incremental filter → checkpoint → polite delay.
-5. On challenge (checkpoint/captcha/unusual activity/temporarily blocked): capture evidence (screenshot + HTML), exponential backoff, mark session unhealthy, rotate profile/proxy, cooldown.
-6. On success: record health success, write checkpoint, continue.
+5. On challenge (checkpoint/captcha/unusual activity/temporarily blocked): capture evidence (screenshot + HTML), record the risk ledger, decay trust, exponential backoff, mark session unhealthy, rotate to the healthiest proxy + a fresh seed, cooldown.
+6. On success: record health, nudge trust up, persist the checkpoint, continue.
 7. A failed cycle (crash, navigation exhaustion, unexpected error) is caught, evidence is captured, `crashBackoff` is applied and the browser is relaunched — the daemon never exits because one cycle failed.
 8. Graceful SIGINT/SIGTERM shutdown.
 
 The heartbeat makes an external supervisor able to detect a wedged process (a heartbeat older than
-`daemon.watchdogStaleMs`), and evidence is pruned after `evidence.retainDays`.
+`daemon.watchdogStaleMs`); risk/evidence/proxy-health records are pruned on their configured retention.
 
 ## Windows 24/7 supervision
 
@@ -239,16 +245,38 @@ while ($true) {
 
 Or register as a Windows Service via `nssm`/`winsw` with `node src/cli.js daemon --profile primary`. Point the service working directory at `E:\Facebook Account Scraper` and set `FB_PROXY_PASSWORD` in the service environment.
 
-## Limitations & residual risk
+## Live-deployability layers (and what cannot be engineered away)
 
-Be honest about what this can and cannot guarantee:
+The original limitation said: *"IP reputation, account age and server-side behavioural ML dominate
+outcomes."* That is true — those are **server-side** signals no client injection can switch off. What
+this build now does is make each of them **measurable, budgeted and mitigated** instead of ignored:
 
-1. **IP reputation** matters more than any client-side injection. A datacenter/residential IP with a bad reputation will trigger challenges regardless of fingerprint quality. Use quality proxies and rotate.
-2. **Account age & history** — new or low-trust accounts are challenged more aggressively. Warm accounts survive longer.
-3. **Server-side behavioral ML** — Facebook analyzes interaction timing, click patterns, navigation depth, and session duration server-side. Human behavior emulation reduces but does not eliminate this signal.
-4. **Fingerprint consistency** — UA/UA-CH/WebGL/Canvas/Audio/WebRTC must all agree with one coherent device story. Mixing profiles (e.g., Apple UA with NVIDIA WebGL) is an instant mismatch.
-5. **No absolute guarantee** — Facebook's bot detection is proprietary and constantly evolving. This suite raises the cost of detection significantly; it does not make blacklisting impossible.
-6. **Legal/ToS** — scraping Facebook may violate its Terms of Service. Use only on accounts and data you are authorized to access, at your own risk.
+| Signal | What the suite now does | Where |
+|---|---|---|
+| **IP reputation / egress** | Probes every proxy through an IP-echo endpoint, scores it (availability, latency, egress allow-list match), persists the verdict and ranks the pool healthy-first, so rotation never picks a dead or leaky egress. `proxy:check` runs the probes; a challenge-driven rotation picks only healthy proxies. | `src/daemon/proxy-health.js`, `npm run proxy:check` |
+| **Account age / trust** | Warm-up ramp from `minBudgetFactor` to 1.0 over `warmupDays` using `accountCreatedAt`; persistent trust score decays on every challenge and recovers per clean day; the effective daily action budget is `base × ramp × trust`, so a challenged profile automatically slows instead of hammering. | `src/session/warmup.js`, `warmup` config |
+| **Behavioural ML** | Activity window (`activeStart`–`activeEnd`), bounded session lengths, idle ("cover") browsing with a configurable probability, jittered dwell/scroll. The pure pacing engine decides `sleep` / `cover` / `harvest` per cycle. | `src/human/schedule.js`, `src/daemon/pacing.js` |
+| **Detection feedback** | A risk ledger records every challenge with profile/proxy/seed and a decaying score; the suggestion escalates `continue → slow → cool → rotate`. `status` prints the whole picture. | `src/daemon/risk-ledger.js`, `npm run status` |
+| **Fingerprint consistency** | All four injections plus the `display` step are bound to one per-session seed; the fingerprint never rotates mid-session. | `src/stealth/*` |
+
+### What still cannot be guaranteed (honest residual risk)
+
+1. **No client-side change eliminates server-side detection.** Facebook's models are proprietary and
+   server-side; the suite raises cost and slows escalation, it cannot prove immunity.
+2. **Proxy *quality*, not just liveness**, remains the dominant factor. The health probe measures
+   reachability, latency and egress identity — not whether Facebook has already burnt that IP range.
+   A residential pool with rotation history is still the strongest lever.
+3. **Account history is not programmable.** Warm-up pacing models a plausible ramp; it cannot invent
+   years of legitimate activity. A previously restricted account stays risky.
+4. **Cover traffic is statistical.** Idle browsing and session windows shape the traffic mix; they do
+   not defeat a determined behavioural classifier.
+5. **Operational risk is real.** A wrong `allowedPublicIps` entry, a dead proxy, or a config typo can
+   burn a session; `status` and `proxy:check` exist to catch that before and during a run.
+6. **Legal/ToS** — scraping Facebook may violate its Terms of Service. Use only on accounts and data
+   you are authorized to access, at your own risk.
+
+Practical pre-flight for a live account: `npm run proxy:check` → `npm run status` (trust ≥ 0.7,
+budget > 0, healthy proxy) → `npm run stealth:check` → `npm run login --headed` → `npm run daemon`.
 
 ## What stays out of version control
 
@@ -273,19 +301,22 @@ E:\Facebook Account Scraper\
 ├── package.json                   # scripts + playwright dependency
 ├── .gitignore
 ├── src/
-│   ├── cli.js                     # CLI dispatcher (login/scrape/daemon/stealth:check)
+│   ├── cli.js                     # CLI dispatcher (login/scrape/daemon/stealth:check/proxy:check/status)
 │   ├── commands/
 │   │   ├── login.js
 │   │   ├── scrape.js
 │   │   ├── daemon.js
-│   │   └── stealth-check.js
+│   │   ├── stealth-check.js
+│   │   ├── proxy-check.js
+│   │   └── status.js
 │   ├── config.js                  # config load/validation + ENV substitution
 │   ├── logger.js                  # structured rotating logger
 │   ├── util/paths.js              # filesystem helpers
+│   ├── util/retry.js              # jittered backoff + fatal-error classification
 │   ├── stealth/
 │   │   ├── manager.js             # module registry, composition, application
 │   │   ├── native.js              # in-page __fbStealth kernel (SHA-256, keyed hash, native preservation)
-│   │   ├── base.js                # base navigator hardening
+│   │   ├── base.js                # base navigator + display hardening
 │   │   ├── canvas.js              # canvas cryptographic noise
 │   │   ├── webgl.js               # WebGL vendor/renderer masking
 │   │   ├── audio.js               # AudioContext dispersion noise
@@ -295,21 +326,27 @@ E:\Facebook Account Scraper\
 │   ├── human/
 │   │   ├── index.js               # behavior orchestration
 │   │   ├── bezier.js              # bezier mouse paths
-│   │   └── prng.js                # seeded PRNG
+│   │   ├── prng.js                # seeded PRNG
+│   │   └── schedule.js            # activity window, session length, cover traffic
 │   ├── scraper/
+│   │   ├── checkpoint.js          # incremental resume index
 │   │   ├── extractors/            # DOM extractors (profile, friends, timeline, group-page) + merger
 │   │   ├── graphql/               # interceptor, entity walker, normalizer
 │   │   └── ...
 │   ├── session/
-│   │   └── store.js               # per-session fingerprint persistence + health scoring
+│   │   ├── store.js               # per-session fingerprint persistence + health scoring
+│   │   └── warmup.js              # account-age ramp + trust scoring
 │   ├── daemon/
 │   │   ├── backoff.js, challenge.js, evidence.js, health.js, proxy-rotation.js
+│   │   ├── proxy-health.js        # egress probing, scoring, ranking
+│   │   ├── risk-ledger.js         # detection ledger + decaying risk score
+│   │   └── pacing.js              # sleep / cover / harvest decision
 │   └── rate/
 │       ├── index.js, window.js, quiet-hours.js
 ├── tests/
 │   ├── unit/                      # pure-logic tests (node --test)
 │   ├── browser/                   # real-browser stealth + extractor tests
-│   ├── integration/               # command-level loopback tests (scrape + daemon)
+│   ├── integration/               # loopback command tests + mock proxy + challenge simulation
 │   └── helpers/stealth-browser.js
 ├── fixtures/
 │   └── dom/                       # profile/timeline/friends/group HTML fixtures (offline only)
@@ -321,4 +358,4 @@ E:\Facebook Account Scraper\
 
 ---
 
-**HackDev — anti-detection suite ready for deployment.** All four injection modules verified in real Chromium, all 390 tests green (unit + real browser + command-level integration), zero facebook.com network contact during automated verification.
+**HackDev — anti-detection suite ready for deployment.** All four injection modules verified in real Chromium, all 434 tests green (unit + real browser + command-level integration + mock-proxy/challenge simulation), zero facebook.com network contact during automated verification.

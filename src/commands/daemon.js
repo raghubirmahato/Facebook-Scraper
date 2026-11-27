@@ -39,8 +39,22 @@ import {
   rotateSession,
 } from '../session/store.js';
 import { createProxyRotatorFromConfig } from '../daemon/proxy-rotation.js';
+import { createRiskLedger, suggestAction } from '../daemon/risk-ledger.js';
+import { createProxyHealthStore, rankProxies } from '../daemon/proxy-health.js';
+import { planCycle, createSessionState } from '../daemon/pacing.js';
 import { createRateLimiter } from '../rate/index.js';
 import { normalizeQuietHours, isQuietHours } from '../rate/quiet-hours.js';
+import {
+  loadTrustState,
+  saveTrustState,
+  recoverTrust,
+  applyChallenge,
+  applySuccess,
+  computeWarmup,
+  effectiveBudget,
+  normalizeWarmupConfig,
+} from '../session/warmup.js';
+import { normalizeScheduleConfig, isActiveWindow, msUntilActive, dwellMs } from '../human/schedule.js';
 import { createLogger } from '../logger.js';
 import { ConfigError } from '../config.js';
 
@@ -82,7 +96,37 @@ export async function run(ctx) {
     clock: Date.now,
     logger: logger.child({ component: 'rate-limiter' }),
   });
-  const quietHoursCfg = normalizeQuietHours(config.quietHours ?? {});
+  const quietHoursCfg = normalizeQuietHours(profile.quietHours ?? config.quietHours ?? {});
+
+  // Operational state: warm-up ramp, persistent trust, risk ledger, proxy health, session clock.
+  const warmupCfg = normalizeWarmupConfig(profile.warmup);
+  const scheduleCfg = normalizeScheduleConfig(profile.schedule);
+  const ledger = createRiskLedger(profile.stateDir, { logger: logger.child({ component: 'risk' }) });
+  const proxyHealth = createProxyHealthStore(profile.stateDir, { logger: logger.child({ component: 'proxy-health' }) });
+  let trust = recoverTrust(loadTrustState(profile.stateDir, profile.name), { perDay: warmupCfg.recoveryPerDay });
+  const warmup = computeWarmup(warmupCfg.accountCreatedAt, {
+    now: Date.now(),
+    warmupDays: warmupCfg.warmupDays,
+    minBudgetFactor: warmupCfg.minBudgetFactor,
+  });
+  const baseDailyBudget = profile.rateLimit?.maxActionsPerDay ?? 0;
+  let sessionState = createSessionState();
+  let activeProxy = profile.proxy ?? null;
+
+  /** Distinct enabled proxies for rotation (profile proxy + pool entries). */
+  function proxyPool() {
+    const pool = [];
+    if (profile.proxy && profile.proxy.enabled !== false) pool.push(profile.proxy);
+    for (const entry of Array.isArray(config.proxyPool) ? config.proxyPool : []) {
+      if (entry && entry.enabled !== false) pool.push(entry);
+    }
+    const seen = new Set();
+    return pool.filter((entry) => {
+      if (!entry || typeof entry.server !== 'string' || seen.has(entry.server)) return false;
+      seen.add(entry.server);
+      return true;
+    });
+  }
 
   // Install signal handlers for graceful shutdown
   let shuttingDown = false;
@@ -115,12 +159,16 @@ export async function run(ctx) {
 
   const launchFresh = async () => {
     if (closeBrowser) await closeBrowser();
-    // Merge profile config (userDataDir/browser/fingerprint) with the persisted session record (seed).
-    const res = await launchStealthContext({ ...profile, ...session }, {
-      headless: true,
-      stealth: true,
-      profileUserDataDir: profile.userDataDir,
-    });
+    // Merge profile config (userDataDir/browser/fingerprint) with the persisted session record (seed)
+    // and the currently selected proxy, so a rotation actually changes the egress.
+    const res = await launchStealthContext(
+      { ...profile, ...session, ...(activeProxy ? { proxy: activeProxy } : {}) },
+      {
+        headless: true,
+        stealth: true,
+        profileUserDataDir: profile.userDataDir,
+      },
+    );
     closeBrowser = res.close;
     page = await res.context.newPage();
     return res.context;
@@ -139,6 +187,29 @@ export async function run(ctx) {
     await launchFresh();
   };
 
+  /**
+   * Cover browsing: ordinary feed browsing with no extraction, so the traffic mix is not 100%
+   * target fetches. Failures are logged and swallowed: cover traffic is cosmetic, never critical.
+   */
+  const coverBrowse = async () => {
+    try {
+      const baseUrl = config.baseUrl || 'https://www.facebook.com';
+      await gotoWithRetry(page, baseUrl, {
+        logger: logger.child({ component: 'cover' }),
+        timeout: config.browser?.timeoutMs ?? 45000,
+      });
+      const dwell = dwellMs();
+      await page.waitForTimeout(Math.min(dwell, 15000));
+      if (Math.random() < scheduleCfg.scrollProbability) {
+        await page.evaluate(() => window.scrollBy(0, Math.round(120 + Math.random() * 700)));
+        await page.waitForTimeout(400 + Math.random() * 1200);
+      }
+      logger.info('cover browse complete', { dwellMs: dwell });
+    } catch (error) {
+      logger.warn('cover browse failed', { error: error?.message ?? String(error) });
+    }
+  };
+
   await launchFresh();
 
   try {
@@ -150,14 +221,36 @@ export async function run(ctx) {
 
       try {
 
-      // Check quiet hours
-      if (quietHoursCfg.enabled && quietHoursCfg.valid) {
-        if (isQuietHours(Date.now(), quietHoursCfg)) {
-          logger.info('quiet hours active, sleeping until window ends');
-          await new Promise((r) => setTimeout(r, 300000)); // sleep 5 min and re-check
-          if (shuttingDown) break;
-        }
+      // Pacing: warm-up budget, active window, quiet hours and session length decide the action.
+      const now = Date.now();
+      const quietNow = quietHoursCfg.enabled && quietHoursCfg.valid ? isQuietHours(now, quietHoursCfg) : false;
+      const windowOpen = !scheduleCfg.enabled || isActiveWindow(now, scheduleCfg);
+      const budgetNow = effectiveBudget({ baseBudget: baseDailyBudget, warmup, trust: trust.trust }).budget;
+      const decision = planCycle({
+        now,
+        schedule: scheduleCfg,
+        budget: budgetNow,
+        session: sessionState,
+        outsideWindow: quietNow || !windowOpen,
+        msUntilWindow: quietNow ? 300000 : msUntilActive(now, scheduleCfg),
+      });
+      sessionState = decision.session;
+
+      if (decision.action === 'sleep') {
+        logger.info('pacing sleep', { reason: decision.reason, sleepMs: decision.sleepMs, trust: trust.trust, budget: budgetNow });
+        await new Promise((r) => setTimeout(r, decision.sleepMs));
+        continue;
       }
+
+      if (decision.action === 'cover') {
+        logger.info('pacing cover browse', { reason: decision.reason });
+        await coverBrowse();
+        trust = applySuccess(trust, { actions: 1 });
+        saveTrustState(profile.stateDir, profile.name, trust);
+        continue;
+      }
+
+      logger.debug('pacing harvest', { reason: decision.reason, trust: trust.trust, budget: budgetNow });
 
       // Rate limiter acquire
       const rateResult = await rateLimiter.acquire(1, { maxWaitMs: 300000 });
@@ -195,29 +288,84 @@ export async function run(ctx) {
           });
 
           // Challenge detection
+          let pageUrl = '';
+          let pageTitle = '';
+          try {
+            pageUrl = page.url();
+            pageTitle = await page.title();
+          } catch {
+            /* diagnostics only */
+          }
+          logger.debug('target navigated', { target: target.id, url: pageUrl, title: pageTitle });
           const challenge = await detectPageChallenge(page);
-          if (challenge.isChallenge) {
+          if (challenge.blocked === true) {
             logger.warn('challenge detected', { target: target.id, kind: challenge.kind });
             anyChallenge = true;
             await captureEvidence(page, {
+              dir: profile.evidence.dir,
               profile: profile.name,
               target: target.id,
               kind: challenge.kind,
               reason: challenge.reasons.join('; '),
+              screenshots: profile.evidence.screenshots !== false,
+              html: profile.evidence.html !== false,
+              logger: logger.child({ component: 'evidence' }),
             });
-            // Exponential backoff
+
+            // Measurement: persist the detection signal, then decay trust so future runs slow down.
+            ledger.record({
+              at: new Date().toISOString(),
+              profile: profile.name,
+              proxy: activeProxy?.server ?? null,
+              seed: session.seed ?? null,
+              kind: challenge.kind,
+              confidence: challenge.confidence,
+              weight: 1,
+            });
+            trust = applyChallenge(trust, { decay: warmupCfg.challengeDecay });
+            saveTrustState(profile.stateDir, profile.name, trust);
+            const risk = ledger.score({ now: Date.now() });
+            logger.warn('risk after challenge', {
+              risk: risk.score,
+              suggestion: suggestAction(risk.score),
+              trust: trust.trust,
+            });
+
+            // Exponential backoff (createBackoff().next() throws when the retry budget is exhausted).
             const challengeBackoff = createBackoff(config.daemon?.challengeBackoff ?? {});
-            let delay = challengeBackoff.next();
-            while (delay !== 'BACKOFF_EXHAUSTED') {
+            for (;;) {
+              let delay;
+              try {
+                delay = challengeBackoff.next();
+              } catch {
+                break; // budget exhausted: give up on this cycle and cool down
+              }
               logger.info('challenge backoff', { delayMs: delay });
               await new Promise((r) => setTimeout(r, delay));
-              delay = challengeBackoff.next();
             }
             updateSessionHealth(profile, session.sessionId, { healthy: false, logger });
-            // Rotate profile/proxy
+            // Rotate the identity: prefer the healthiest proxy from the ranked pool.
             if (config.daemon?.rotateOnUnhealthy) {
+              let nextProxy = null;
+              try {
+                const candidates = proxyPool();
+                const ranked = rankProxies(candidates, {
+                  store: proxyHealth,
+                  minScore: profile.proxyHealth?.minScore,
+                });
+                logger.debug('rotation candidates', {
+                  pool: candidates.map((entry) => entry.server),
+                  healthy: ranked.filter((entry) => entry.healthy).map((entry) => entry.proxy.server),
+                  scores: ranked.map((entry) => ({ server: entry.proxy.server, score: entry.score, healthy: entry.healthy })),
+                });
+                nextProxy = ranked.find((entry) => entry.healthy)?.proxy ?? null;
+              } catch (error) {
+                logger.warn('proxy ranking failed', { error: error?.message ?? String(error) });
+              }
+              if (nextProxy) activeProxy = nextProxy;
               await rotateSession(profile, {
                 reason: `challenge:${challenge.kind}`,
+                ...(nextProxy ? { proxyServer: nextProxy.server } : {}),
                 logger: logger.child({ component: 'rotation' }),
               });
               await launchFresh();
@@ -262,10 +410,12 @@ export async function run(ctx) {
           interceptor.detach();
           logger.error('target error', { target: target.id, error: err });
           await captureEvidence(page, {
+            dir: profile.evidence.dir,
             profile: profile.name,
             target: target.id,
             kind: 'error',
             reason: err?.message ?? String(err),
+            logger: logger.child({ component: 'evidence' }),
           });
           updateSessionHealth(profile, session.sessionId, { healthy: false, logger });
           break;
@@ -298,11 +448,23 @@ export async function run(ctx) {
       // Health update
       if (!anyChallenge) {
         updateSessionHealth(profile, session.sessionId, { healthy: true, logger });
+        trust = applySuccess(trust, { actions: cycleRecords.length });
+        saveTrustState(profile.stateDir, profile.name, trust);
+        logger.debug('trust updated', { trust: trust.trust, actions: cycleRecords.length });
       }
       markSessionUsed(profile, session.sessionId, {
         healthy: !anyChallenge,
         logger,
       });
+
+      // Housekeeping: prune stale risk + proxy-health records so a recovered identity is not punished
+      // by a week-old verdict.
+      ledger.prune({ retainDays: 30 });
+      if (profile.proxyHealth?.retainDays) {
+        // pruneProxyHealth is cheap and idempotent; imported lazily to keep the top imports tidy.
+        const { pruneProxyHealth } = await import('../daemon/proxy-health.js');
+        pruneProxyHealth(profile.stateDir, { retainDays: profile.proxyHealth.retainDays });
+      }
 
       // Prune evidence
       if (config.evidence?.retainDays) {
@@ -321,17 +483,24 @@ export async function run(ctx) {
         logger.error('daemon cycle failed', { cycle, error: cycleError });
         try {
           await captureEvidence(page, {
+            dir: profile.evidence.dir,
             profile: profile.name,
             target: targetId ?? 'cycle',
             kind: 'cycle-error',
             reason: cycleError?.message ?? String(cycleError),
+            logger: logger.child({ component: 'evidence' }),
           });
         } catch {
           /* evidence is best effort */
         }
         const crashBackoff = createBackoff(config.daemon?.crashBackoff ?? {});
-        const crashDelay = crashBackoff.next();
-        if (crashDelay !== 'BACKOFF_EXHAUSTED') {
+        let crashDelay = null;
+        try {
+          crashDelay = crashBackoff.next();
+        } catch {
+          crashDelay = null;
+        }
+        if (Number.isFinite(crashDelay)) {
           logger.info('crash backoff', { delayMs: crashDelay });
           await new Promise((r) => setTimeout(r, crashDelay));
         } else {

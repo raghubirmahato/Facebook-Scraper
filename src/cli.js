@@ -52,9 +52,19 @@ export const COMMANDS = Object.freeze({
     summary: 'Print a JSON fingerprint report from a headless browser; exit non-zero if a probe fails',
     usage: 'stealth:check [--profile <name>]',
   },
+  'proxy:check': {
+    file: 'proxy-check.js',
+    summary: 'Probe configured proxies, score their health and rank the pool',
+    usage: 'proxy:check [--profile <name>]',
+  },
+  status: {
+    file: 'status.js',
+    summary: 'Show trust, warm-up budget, risk, proxy health and schedule state',
+    usage: 'status [--profile <name>]',
+  },
 });
 
-const COMMAND_ORDER = Object.freeze(['login', 'scrape', 'daemon', 'stealth:check']);
+const COMMAND_ORDER = Object.freeze(['login', 'scrape', 'daemon', 'stealth:check', 'proxy:check', 'status']);
 
 let cachedVersion = null;
 

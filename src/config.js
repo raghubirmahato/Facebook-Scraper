@@ -81,6 +81,42 @@ export const DEFAULT_CHALLENGE_BACKOFF = Object.freeze({
   maxRetries: 8,
 });
 
+/**
+ * Account warm-up / trust budget. Disabled by default so existing configs behave exactly as before;
+ * enabling it makes the daily action budget ramp from `minBudgetFactor` to 1.0 over `warmupDays`.
+ */
+export const DEFAULT_WARMUP = Object.freeze({
+  enabled: false,
+  accountCreatedAt: null,
+  warmupDays: 14,
+  minBudgetFactor: 0.15,
+  challengeDecay: 0.5,
+  recoveryPerDay: 0.08,
+});
+
+/** Human activity schedule: active window, session length and idle ("cover") browsing. */
+export const DEFAULT_SCHEDULE = Object.freeze({
+  enabled: false,
+  activeStart: '08:30',
+  activeEnd: '23:00',
+  timezone: 'UTC',
+  sessionMinMinutes: 25,
+  sessionMaxMinutes: 70,
+  idleBrowseProbability: 0.25,
+  idleBrowseMinMs: 8000,
+  idleBrowseMaxMs: 45000,
+  scrollProbability: 0.8,
+});
+
+/** Proxy health probing. */
+export const DEFAULT_PROXY_HEALTH = Object.freeze({
+  enabled: true,
+  probeUrl: 'https://api.ipify.org?format=json',
+  timeoutMs: 10000,
+  minScore: 0.5,
+  retainDays: 7,
+});
+
 export const DEFAULT_DAEMON = Object.freeze({
   enabled: true,
   /** Pause between full target cycles. */
@@ -170,6 +206,9 @@ const TOP_KEYS = Object.freeze([
   'browser',
   'auth',
   'daemon',
+  'warmup',
+  'schedule',
+  'proxyHealth',
   'allowedPublicIps',
   'proxyPool',
   'rateLimit',
@@ -678,6 +717,122 @@ function validateBackoff(c, raw, field, defaults) {
   };
 }
 
+function validateWarmup(c, raw) {
+  const obj = asObject(c, raw, 'warmup', { keys: Object.keys(DEFAULT_WARMUP) }) ?? {};
+  let accountCreatedAt = null;
+  if (obj.accountCreatedAt !== undefined && obj.accountCreatedAt !== null) {
+    const text = asString(c, obj.accountCreatedAt, 'warmup.accountCreatedAt', { maxLength: 64 });
+    if (text !== undefined && text !== null) {
+      const parsed = Date.parse(text);
+      if (!Number.isFinite(parsed)) {
+        c.add('warmup.accountCreatedAt', `must be an ISO date such as "2026-01-15T00:00:00Z" (got ${JSON.stringify(text)})`);
+      } else {
+        accountCreatedAt = new Date(parsed).toISOString();
+      }
+    }
+  }
+  return {
+    enabled: asBool(c, obj.enabled, 'warmup.enabled', DEFAULT_WARMUP.enabled),
+    accountCreatedAt,
+    warmupDays: asInt(c, obj.warmupDays, 'warmup.warmupDays', { min: 1, max: 365, def: DEFAULT_WARMUP.warmupDays }),
+    minBudgetFactor: asNumber(c, obj.minBudgetFactor, 'warmup.minBudgetFactor', {
+      min: 0.01,
+      max: 1,
+      def: DEFAULT_WARMUP.minBudgetFactor,
+    }),
+    challengeDecay: asNumber(c, obj.challengeDecay, 'warmup.challengeDecay', {
+      min: 0.05,
+      max: 1,
+      def: DEFAULT_WARMUP.challengeDecay,
+    }),
+    recoveryPerDay: asNumber(c, obj.recoveryPerDay, 'warmup.recoveryPerDay', {
+      min: 0,
+      max: 1,
+      def: DEFAULT_WARMUP.recoveryPerDay,
+    }),
+  };
+}
+
+function validateSchedule(c, raw) {
+  const obj = asObject(c, raw, 'schedule', { keys: Object.keys(DEFAULT_SCHEDULE) }) ?? {};
+  const enabled = asBool(c, obj.enabled, 'schedule.enabled', DEFAULT_SCHEDULE.enabled);
+  const activeStart = asTimeOfDay(c, obj.activeStart, 'schedule.activeStart', DEFAULT_SCHEDULE.activeStart);
+  const activeEnd = asTimeOfDay(c, obj.activeEnd, 'schedule.activeEnd', DEFAULT_SCHEDULE.activeEnd);
+  if (enabled && activeStart === activeEnd) {
+    c.add('schedule.activeEnd', `must differ from schedule.activeStart when the schedule is enabled (both are "${activeStart}")`);
+  }
+  const sessionMinMinutes = asInt(c, obj.sessionMinMinutes, 'schedule.sessionMinMinutes', {
+    min: 5,
+    max: 1440,
+    def: DEFAULT_SCHEDULE.sessionMinMinutes,
+  });
+  const sessionMaxMinutes = asInt(c, obj.sessionMaxMinutes, 'schedule.sessionMaxMinutes', {
+    min: sessionMinMinutes,
+    max: 1440,
+    def: Math.max(sessionMinMinutes, DEFAULT_SCHEDULE.sessionMaxMinutes),
+  });
+  if (sessionMaxMinutes < sessionMinMinutes) {
+    c.add('schedule.sessionMaxMinutes', `must be >= schedule.sessionMinMinutes (${sessionMinMinutes}) (got ${sessionMaxMinutes})`);
+  }
+  const idleBrowseMinMs = asInt(c, obj.idleBrowseMinMs, 'schedule.idleBrowseMinMs', {
+    min: 1000,
+    max: 3600000,
+    def: DEFAULT_SCHEDULE.idleBrowseMinMs,
+  });
+  const idleBrowseMaxMs = asInt(c, obj.idleBrowseMaxMs, 'schedule.idleBrowseMaxMs', {
+    min: idleBrowseMinMs,
+    max: 3600000,
+    def: Math.max(idleBrowseMinMs, DEFAULT_SCHEDULE.idleBrowseMaxMs),
+  });
+  if (idleBrowseMaxMs < idleBrowseMinMs) {
+    c.add('schedule.idleBrowseMaxMs', `must be >= schedule.idleBrowseMinMs (${idleBrowseMinMs}) (got ${idleBrowseMaxMs})`);
+  }
+  return {
+    enabled,
+    activeStart,
+    activeEnd,
+    timezone: asTimezone(c, obj.timezone, 'schedule.timezone', DEFAULT_SCHEDULE.timezone),
+    sessionMinMinutes,
+    sessionMaxMinutes,
+    idleBrowseProbability: asNumber(c, obj.idleBrowseProbability, 'schedule.idleBrowseProbability', {
+      min: 0,
+      max: 1,
+      def: DEFAULT_SCHEDULE.idleBrowseProbability,
+    }),
+    idleBrowseMinMs,
+    idleBrowseMaxMs,
+    scrollProbability: asNumber(c, obj.scrollProbability, 'schedule.scrollProbability', {
+      min: 0,
+      max: 1,
+      def: DEFAULT_SCHEDULE.scrollProbability,
+    }),
+  };
+}
+
+function validateProxyHealth(c, raw) {
+  const obj = asObject(c, raw, 'proxyHealth', { keys: Object.keys(DEFAULT_PROXY_HEALTH) }) ?? {};
+  const probeUrl = asHttpUrl(c, obj.probeUrl, 'proxyHealth.probeUrl');
+  return {
+    enabled: asBool(c, obj.enabled, 'proxyHealth.enabled', DEFAULT_PROXY_HEALTH.enabled),
+    probeUrl: probeUrl ?? DEFAULT_PROXY_HEALTH.probeUrl,
+    timeoutMs: asInt(c, obj.timeoutMs, 'proxyHealth.timeoutMs', {
+      min: 1000,
+      max: 120000,
+      def: DEFAULT_PROXY_HEALTH.timeoutMs,
+    }),
+    minScore: asNumber(c, obj.minScore, 'proxyHealth.minScore', {
+      min: 0,
+      max: 1,
+      def: DEFAULT_PROXY_HEALTH.minScore,
+    }),
+    retainDays: asInt(c, obj.retainDays, 'proxyHealth.retainDays', {
+      min: 1,
+      max: 365,
+      def: DEFAULT_PROXY_HEALTH.retainDays,
+    }),
+  };
+}
+
 function validateDaemon(c, raw) {
   const obj = asObject(c, raw, 'daemon', { keys: Object.keys(DEFAULT_DAEMON) }) ?? {};
   const heartbeatIntervalMs = asInt(c, obj.heartbeatIntervalMs, 'daemon.heartbeatIntervalMs', {
@@ -1148,6 +1303,9 @@ export function validateConfig(raw, { source = '<memory>', envUsed = [] } = {}) 
   const browser = validateBrowser(c, raw.browser);
   const auth = validateAuth(c, raw.auth);
   const daemon = validateDaemon(c, raw.daemon);
+  const warmup = validateWarmup(c, raw.warmup);
+  const schedule = validateSchedule(c, raw.schedule);
+  const proxyHealth = validateProxyHealth(c, raw.proxyHealth);
   const allowedPublicIps = asIpList(c, raw.allowedPublicIps, 'allowedPublicIps', []);
   const proxyPool = validateProxyPool(c, raw.proxyPool);
   const rateLimit = validateRateLimit(c, raw.rateLimit, 'rateLimit', DEFAULT_RATE_LIMIT);
@@ -1176,6 +1334,9 @@ export function validateConfig(raw, { source = '<memory>', envUsed = [] } = {}) 
     browser,
     auth,
     daemon,
+    warmup,
+    schedule,
+    proxyHealth,
     allowedPublicIps,
     proxyPool,
     rateLimit,
@@ -1358,6 +1519,9 @@ export function resolveProfile(config, profileName) {
     output: config.output,
     evidence: config.evidence,
     daemon: config.daemon,
+    warmup: config.warmup,
+    schedule: config.schedule,
+    proxyHealth: config.proxyHealth,
     baseUrl: config.baseUrl,
     graphqlPathPrefix: config.graphqlPathPrefix,
     // Shared state locations (C10/C11): every component writes here, nowhere else.
@@ -1365,6 +1529,9 @@ export function resolveProfile(config, profileName) {
     checkpointDir: path.join(stateDir, 'checkpoints'),
     heartbeatFile: path.join(stateDir, 'heartbeat.json'),
     healthFile: path.join(stateDir, 'health.json'),
+    trustFile: path.join(stateDir, 'trust.json'),
+    riskLedgerFile: path.join(stateDir, 'risk-ledger.json'),
+    proxyHealthFile: path.join(stateDir, 'proxy-health.json'),
   };
 }
 

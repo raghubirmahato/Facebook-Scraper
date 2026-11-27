@@ -1,191 +1,245 @@
 {
-  "version": 1,
-  "baseUrl": "https://www.facebook.com",
-  "graphqlPathPrefix": "/api/graphql",
+    "version":  1,
+    "baseUrl":  "https://www.facebook.com",
+    "graphqlPathPrefix":  "/api/graphql",
+    "envDefaults":  {
+                        "FB_PROXY_PASSWORD":  "REPLACE_WITH_REAL_SECRET"
+                    },
+    "log":  {
+                "dir":  "logs",
+                "level":  "info",
+                "maxBytes":  5242880,
+                "maxFiles":  5,
+                "console":  true
+            },
+    "output":  {
+                   "dir":  "out",
+                   "formats":  [
+                                   "jsonl",
+                                   "csv"
+                               ],
+                   "manifest":  true
+               },
+    "evidence":  {
+                     "dir":  "evidence",
+                     "screenshots":  true,
+                     "html":  true,
+                     "retainDays":  14
+                 },
+    "browser":  {
+                    "headless":  true,
+                    "slowMo":  25,
+                    "timeoutMs":  45000,
+                    "channel":  null,
+                    "args":  [
 
-  "envDefaults": {
-    "FB_PROXY_PASSWORD": "REPLACE_WITH_REAL_SECRET"
-  },
-
-  "log": {
-    "dir": "logs",
-    "level": "info",
-    "maxBytes": 5242880,
-    "maxFiles": 5,
-    "console": true
-  },
-
-  "output": {
-    "dir": "out",
-    "formats": ["jsonl", "csv"],
-    "manifest": true
-  },
-
-  "evidence": {
-    "dir": "evidence",
-    "screenshots": true,
-    "html": true,
-    "retainDays": 14
-  },
-
-  "browser": {
-    "headless": true,
-    "slowMo": 25,
-    "timeoutMs": 45000,
-    "channel": null,
-    "args": [],
-    "viewport": { "width": 1366, "height": 768 }
-  },
-
-  "auth": {
-    "detectCookie": "c_user",
-    "loginTimeoutMs": 300000,
-    "exportStorageState": true,
-    "cookiesImportFile": null
-  },
-
-  "daemon": {
-    "enabled": true,
-    "cycleDelayMs": 30000,
-    "heartbeatIntervalMs": 15000,
-    "watchdogStaleMs": 120000,
-    "maxCycles": 0,
-    "cooldownMs": 900000,
-    "rotateOnUnhealthy": true,
-    "crashBackoff": { "baseMs": 5000, "factor": 2, "maxMs": 300000, "maxRetries": 10 },
-    "challengeBackoff": { "baseMs": 60000, "factor": 2, "maxMs": 3600000, "maxRetries": 8 }
-  },
-
-  "allowedPublicIps": ["203.0.113.10", "198.51.100.7"],
-
-  "proxyPool": [
-    {
-      "id": "res-us-1",
-      "server": "http://proxy-us-1.example.net:8080",
-      "username": "fb-primary",
-      "password": "${ENV:FB_PROXY_PASSWORD}",
-      "enabled": true,
-      "region": "US",
-      "label": "US residential"
-    },
-    {
-      "id": "res-eu-1",
-      "server": "socks5://proxy-eu-1.example.net:1080",
-      "username": "fb-secondary",
-      "password": "${ENV:FB_PROXY_PASSWORD}",
-      "enabled": false,
-      "region": "EU",
-      "label": "EU residential (standby)"
-    }
-  ],
-
-  "rateLimit": {
-    "tokensPerHour": 180,
-    "burst": 20,
-    "minActionDelayMs": 900,
-    "maxActionDelayMs": 3500,
-    "perRunBudget": 200,
-    "maxActionsPerHour": 180,
-    "maxActionsPerDay": 1500
-  },
-
-  "quietHours": {
-    "enabled": true,
-    "start": "01:30",
-    "end": "06:30",
-    "timezone": "Asia/Katmandu"
-  },
-
-  "profiles": [
-    {
-      "name": "primary",
-      "enabled": true,
-      "userDataDir": "profiles/primary",
-      "proxy": null,
-      "notes": "Direct connection, NVIDIA desktop fingerprint. Use a proxy before a long live run.",
-      "fingerprint": {
-        "gpuProfile": "nvidia",
-        "seed": "primary-7f3a91",
-        "canvasNoise": true,
-        "audioNoise": true,
-        "webglMask": true,
-        "webrtcShield": true,
-        "baseHardening": true,
-        "userAgent": null,
-        "platform": "Win32",
-        "languages": ["en-US", "en"],
-        "locale": "en-US",
-        "timezone": "Asia/Katmandu",
-        "hardwareConcurrency": 12,
-        "deviceMemory": 8,
-        "screen": { "width": 1920, "height": 1080, "colorDepth": 24, "devicePixelRatio": 1 }
-      }
-    },
-    {
-      "name": "backup",
-      "enabled": true,
-      "userDataDir": "profiles/backup",
-      "notes": "Proxied Intel laptop fingerprint; used when the primary session turns unhealthy.",
-      "proxy": {
-        "server": "http://proxy-us-1.example.net:8080",
-        "username": "fb-secondary",
-        "password": "${ENV:FB_PROXY_PASSWORD}",
-        "enabled": true,
-        "region": "US"
-      },
-      "allowedPublicIps": ["198.51.100.7"],
-      "rateLimit": {
-        "tokensPerHour": 90,
-        "perRunBudget": 80
-      },
-      "fingerprint": {
-        "gpuProfile": "intel",
-        "seed": "backup-c41d2e",
-        "canvasNoise": true,
-        "audioNoise": true,
-        "webglMask": true,
-        "webrtcShield": true,
-        "baseHardening": true,
-        "userAgent": null,
-        "platform": "Win32",
-        "languages": ["en-US", "en"],
-        "locale": "en-US",
-        "timezone": "Asia/Katmandu",
-        "hardwareConcurrency": 8,
-        "deviceMemory": 8,
-        "screen": { "width": 1536, "height": 864, "colorDepth": 24, "devicePixelRatio": 1 }
-      }
-    }
-  ],
-
-  "targets": [
-    {
-      "id": "page-nasa",
-      "kind": "page",
-      "url": "https://www.facebook.com/NASA",
-      "label": "NASA page timeline",
-      "enabled": true,
-      "incremental": true,
-      "maxItems": 500,
-      "maxScrolls": 40,
-      "includeMedia": true
-    },
-    {
-      "id": "profile-zuck",
-      "kind": "profile",
-      "url": "https://www.facebook.com/zuck",
-      "label": "Public profile sample",
-      "enabled": true,
-      "incremental": true,
-      "maxItems": 300,
-      "maxScrolls": 20,
-      "includeMedia": false,
-      "profiles": ["primary"]
-    }
-  ],
-
-  "extensions": {
-    "note": "Config template only. Copy to config.json (gitignored), replace the example.net proxies, the placeholder public IPs and the target URLs, then export FB_PROXY_PASSWORD. Any config string may reference an environment variable with the ENV: placeholder syntax; envDefaults only exists so this template loads without secrets.",
-    "schemaVersion": "1"
-  }
+                             ],
+                    "viewport":  {
+                                     "width":  1366,
+                                     "height":  768
+                                 }
+                },
+    "auth":  {
+                 "detectCookie":  "c_user",
+                 "loginTimeoutMs":  300000,
+                 "exportStorageState":  true,
+                 "cookiesImportFile":  null
+             },
+    "daemon":  {
+                   "enabled":  true,
+                   "cycleDelayMs":  30000,
+                   "heartbeatIntervalMs":  15000,
+                   "watchdogStaleMs":  120000,
+                   "maxCycles":  0,
+                   "cooldownMs":  900000,
+                   "rotateOnUnhealthy":  true,
+                   "crashBackoff":  {
+                                        "baseMs":  5000,
+                                        "factor":  2,
+                                        "maxMs":  300000,
+                                        "maxRetries":  10
+                                    },
+                   "challengeBackoff":  {
+                                            "baseMs":  60000,
+                                            "factor":  2,
+                                            "maxMs":  3600000,
+                                            "maxRetries":  8
+                                        }
+               },
+    "warmup":  {
+                   "enabled":  false,
+                   "accountCreatedAt":  null,
+                   "warmupDays":  14,
+                   "minBudgetFactor":  0.15,
+                   "challengeDecay":  0.5,
+                   "recoveryPerDay":  0.08
+               },
+    "schedule":  {
+                     "enabled":  false,
+                     "activeStart":  "08:30",
+                     "activeEnd":  "23:00",
+                     "timezone":  "Asia/Katmandu",
+                     "sessionMinMinutes":  25,
+                     "sessionMaxMinutes":  70,
+                     "idleBrowseProbability":  0.25,
+                     "idleBrowseMinMs":  8000,
+                     "idleBrowseMaxMs":  45000,
+                     "scrollProbability":  0.8
+                 },
+    "proxyHealth":  {
+                        "enabled":  true,
+                        "probeUrl":  "https://api.ipify.org?format=json",
+                        "timeoutMs":  10000,
+                        "minScore":  0.5,
+                        "retainDays":  7
+                    },
+    "allowedPublicIps":  [
+                             "203.0.113.10",
+                             "198.51.100.7"
+                         ],
+    "proxyPool":  [
+                      {
+                          "id":  "res-us-1",
+                          "server":  "http://proxy-us-1.example.net:8080",
+                          "username":  "fb-primary",
+                          "password":  "${ENV:FB_PROXY_PASSWORD}",
+                          "enabled":  true,
+                          "region":  "US",
+                          "label":  "US residential"
+                      },
+                      {
+                          "id":  "res-eu-1",
+                          "server":  "socks5://proxy-eu-1.example.net:1080",
+                          "username":  "fb-secondary",
+                          "password":  "${ENV:FB_PROXY_PASSWORD}",
+                          "enabled":  false,
+                          "region":  "EU",
+                          "label":  "EU residential (standby)"
+                      }
+                  ],
+    "rateLimit":  {
+                      "tokensPerHour":  180,
+                      "burst":  20,
+                      "minActionDelayMs":  900,
+                      "maxActionDelayMs":  3500,
+                      "perRunBudget":  200,
+                      "maxActionsPerHour":  180,
+                      "maxActionsPerDay":  1500
+                  },
+    "quietHours":  {
+                       "enabled":  true,
+                       "start":  "01:30",
+                       "end":  "06:30",
+                       "timezone":  "Asia/Katmandu"
+                   },
+    "profiles":  [
+                     {
+                         "name":  "primary",
+                         "enabled":  true,
+                         "userDataDir":  "profiles/primary",
+                         "proxy":  null,
+                         "notes":  "Direct connection, NVIDIA desktop fingerprint. Use a proxy before a long live run.",
+                         "fingerprint":  {
+                                             "gpuProfile":  "nvidia",
+                                             "seed":  "primary-7f3a91",
+                                             "canvasNoise":  true,
+                                             "audioNoise":  true,
+                                             "webglMask":  true,
+                                             "webrtcShield":  true,
+                                             "baseHardening":  true,
+                                             "userAgent":  null,
+                                             "platform":  "Win32",
+                                             "languages":  [
+                                                               "en-US",
+                                                               "en"
+                                                           ],
+                                             "locale":  "en-US",
+                                             "timezone":  "Asia/Katmandu",
+                                             "hardwareConcurrency":  12,
+                                             "deviceMemory":  8,
+                                             "screen":  {
+                                                            "width":  1920,
+                                                            "height":  1080,
+                                                            "colorDepth":  24,
+                                                            "devicePixelRatio":  1
+                                                        }
+                                         }
+                     },
+                     {
+                         "name":  "backup",
+                         "enabled":  true,
+                         "userDataDir":  "profiles/backup",
+                         "notes":  "Proxied Intel laptop fingerprint; used when the primary session turns unhealthy.",
+                         "proxy":  {
+                                       "server":  "http://proxy-us-1.example.net:8080",
+                                       "username":  "fb-secondary",
+                                       "password":  "${ENV:FB_PROXY_PASSWORD}",
+                                       "enabled":  true,
+                                       "region":  "US"
+                                   },
+                         "allowedPublicIps":  [
+                                                  "198.51.100.7"
+                                              ],
+                         "rateLimit":  {
+                                           "tokensPerHour":  90,
+                                           "perRunBudget":  80
+                                       },
+                         "fingerprint":  {
+                                             "gpuProfile":  "intel",
+                                             "seed":  "backup-c41d2e",
+                                             "canvasNoise":  true,
+                                             "audioNoise":  true,
+                                             "webglMask":  true,
+                                             "webrtcShield":  true,
+                                             "baseHardening":  true,
+                                             "userAgent":  null,
+                                             "platform":  "Win32",
+                                             "languages":  [
+                                                               "en-US",
+                                                               "en"
+                                                           ],
+                                             "locale":  "en-US",
+                                             "timezone":  "Asia/Katmandu",
+                                             "hardwareConcurrency":  8,
+                                             "deviceMemory":  8,
+                                             "screen":  {
+                                                            "width":  1536,
+                                                            "height":  864,
+                                                            "colorDepth":  24,
+                                                            "devicePixelRatio":  1
+                                                        }
+                                         }
+                     }
+                 ],
+    "targets":  [
+                    {
+                        "id":  "page-nasa",
+                        "kind":  "page",
+                        "url":  "https://www.facebook.com/NASA",
+                        "label":  "NASA page timeline",
+                        "enabled":  true,
+                        "incremental":  true,
+                        "maxItems":  500,
+                        "maxScrolls":  40,
+                        "includeMedia":  true
+                    },
+                    {
+                        "id":  "profile-zuck",
+                        "kind":  "profile",
+                        "url":  "https://www.facebook.com/zuck",
+                        "label":  "Public profile sample",
+                        "enabled":  true,
+                        "incremental":  true,
+                        "maxItems":  300,
+                        "maxScrolls":  20,
+                        "includeMedia":  false,
+                        "profiles":  [
+                                         "primary"
+                                     ]
+                    }
+                ],
+    "extensions":  {
+                       "note":  "Config template only. Copy to config.json (gitignored), replace the example.net proxies, the placeholder public IPs and the target URLs, then export FB_PROXY_PASSWORD. Any config string may reference an environment variable with the ENV: placeholder syntax; envDefaults only exists so this template loads without secrets.",
+                       "schemaVersion":  "1"
+                   }
 }
