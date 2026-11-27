@@ -1,0 +1,88 @@
+<!doctype html>
+<!--
+  fixtures/dom/profile.html - realistic profile markup for the DOM extractor tests.
+  Served from 127.0.0.1 by tests/browser/extractors.test.js at the route /ada.operator.
+  Structure follows the stable parts of Facebook's profile page: meta identity tags, a
+  data-pagelet="ProfilePhoto"/"ProfileTilesFeed_0" header, aria-label intro, count links and
+  photo anchors. No class name the extractor keys on; media URLs are absolute fbcdn URLs and are
+  aborted by the test tripwire (they are read from attributes, never fetched).
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Ada Operator | Facebook</title>
+    <meta property="fb:profile_id" content="100001234567890" />
+    <meta property="og:title" content="Ada Operator" />
+    <meta property="og:url" content="/ada.operator" />
+    <meta property="og:image" content="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_profile_ada.jpg" />
+    <meta property="al:android:url" content="fb://profile/100001234567890" />
+    <meta name="description" content="Ada Operator is on Facebook. Join Facebook to connect with Ada Operator and others you may know." />
+    <link rel="canonical" href="/ada.operator" />
+  </head>
+  <body>
+    <div id="mount_0_0">
+      <div role="banner" aria-label="Facebook">
+        <a href="/" role="link">facebook</a>
+      </div>
+
+      <div role="main">
+        <div data-pagelet="ProfileCoverPhoto_0" aria-label="Cover photo">
+          <img
+            src="https://scontent.xx.fbcdn.net/v/t39.30808-6/cover_photo_ada.jpg"
+            data-imgperflogname="profileCoverPhoto"
+            width="1200"
+            height="400"
+            alt="Cover photo"
+          />
+        </div>
+
+        <div data-pagelet="ProfilePhoto" aria-label="Profile picture">
+          <img
+            src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_profile_ada.jpg"
+            width="168"
+            height="168"
+            alt="Ada Operator profile picture"
+          />
+        </div>
+
+        <div data-pagelet="ProfileTilesFeed_0">
+          <div>
+            <h1>Ada Operator</h1>
+            <svg aria-label="Verified account" role="img" width="16" height="16"></svg>
+          </div>
+
+          <div aria-label="Intro">
+            <div data-pagelet="ProfileTileIntro" class="x1i10hfl">
+              <div class="x1qjc9v5">Intro</div>
+              <div dir="auto">
+                <span>Investigative researcher mapping public records. Archive, verify, publish.</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <a href="/ada.operator/friends" role="link"><span>1,248 friends</span></a>
+          </div>
+          <div>
+            <a href="/ada.operator/followers" role="link"><span>3.2K followers</span></a>
+          </div>
+          <div>
+            <a href="/ada.operator/photos" role="link"><span>412 photos</span></a>
+          </div>
+        </div>
+
+        <div data-pagelet="ProfileAppSection_0">
+          <a href="/ada.operator/photos/a.77001/88001" role="link">
+            <img src="https://scontent.xx.fbcdn.net/v/t39.30808-6/photo_ada_01.jpg" width="300" height="200" alt="" />
+          </a>
+          <a href="/ada.operator/photos/a.77001/88002" role="link">
+            <img src="https://scontent.xx.fbcdn.net/v/t39.30808-6/photo_ada_02.jpg" width="300" height="200" alt="" />
+          </a>
+          <a href="/ada.operator/photos/a.77001/88003" role="link">
+            <img src="https://scontent.xx.fbcdn.net/v/t39.30808-6/photo_ada_03.jpg" width="300" height="200" alt="" />
+          </a>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

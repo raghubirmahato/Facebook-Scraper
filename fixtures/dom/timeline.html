@@ -1,0 +1,121 @@
+<!doctype html>
+<!--
+  fixtures/dom/timeline.html - profile timeline feed for the timeline extractor.
+  Served from 127.0.0.1 at /timeline.html.
+  Three role="article" stories that between them exercise every identity/timestamp/count path:
+    1. data-ft top_level_post_id + abbr[data-utime] + aria-label counts + a photo in a photo anchor
+    2. story_fbid permalink + time[datetime] + "1.2K reactions" + a photo
+    3. permalink.php?story_fbid + aria-label timestamp + rendered "7 comments" text + a video
+  Author avatars are 40px images inside a hovercard anchor so the media filter must drop them.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Ada Operator - Timeline | Facebook</title>
+  </head>
+  <body>
+    <div role="main">
+      <div role="feed" aria-label="Timeline posts">
+
+        <div
+          role="article"
+          aria-posinset="1"
+          data-pagelet="ProfileTimeline"
+          data-ft='{"top_level_post_id":"500000000000001","mf_story_key":"500000000000001"}'
+        >
+          <header>
+            <h3>
+              <a href="/ada.operator" data-hovercard="/ajax/hovercard/user.php?id=100001234567890" role="link">
+                <img src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_ada_40.jpg" width="40" height="40" alt="" />
+                <span>Ada Operator</span>
+              </a>
+            </h3>
+            <a href="/ada.operator/posts/500000000000001" aria-label="March 5, 2024 at 9:12 AM" role="link">
+              <abbr data-utime="1709629920" class="timestamp">March 5, 2024</abbr>
+            </a>
+          </header>
+
+          <div data-ad-preview="message" dir="auto">
+            <span>Post one text: the first timeline entry captured from the DOM.</span>
+          </div>
+
+          <div data-testid="post_media">
+            <a href="/ada.operator/photo.php?fbid=7700001" role="link">
+              <img src="https://scontent.xx.fbcdn.net/v/t39.30808-6/photo_one_a.jpg" width="600" height="400" alt="" />
+            </a>
+          </div>
+
+          <div>
+            <span aria-label="142 reactions">142</span>
+            <a href="/ada.operator/posts/500000000000001" aria-label="23 comments" role="link">23 comments</a>
+            <a href="/sharer.php?u=https%3A%2F%2Fwww.facebook.com%2Fada.operator%2Fposts%2F500000000000001" aria-label="5 shares" role="link">5 shares</a>
+          </div>
+        </div>
+
+        <div role="article" aria-posinset="2" data-pagelet="ProfileTimeline">
+          <header>
+            <h3>
+              <a href="/ada.operator" data-hovercard="/ajax/hovercard/user.php?id=100001234567890" role="link">
+                <img src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_ada_40.jpg" width="40" height="40" alt="" />
+                <span>Ada Operator</span>
+              </a>
+            </h3>
+            <a href="/story.php?story_fbid=500000000000002&amp;id=100001234567890" role="link">
+              <time datetime="2024-03-06T10:05:00.000Z">March 6, 2024</time>
+            </a>
+          </header>
+
+          <div data-ad-preview="message" dir="auto">
+            <span>Post two text mentions a shared dataset and links to the archive.</span>
+          </div>
+
+          <div data-testid="post_media">
+            <a href="/ada.operator/photo.php?fbid=7700002" role="link">
+              <img src="https://scontent.xx.fbcdn.net/v/t39.30808-6/photo_two_a.jpg" width="600" height="400" alt="" />
+            </a>
+          </div>
+
+          <div>
+            <span aria-label="1.2K reactions">1.2K</span>
+            <span aria-label="4 comments">4 comments</span>
+            <span aria-label="2 shares">2 shares</span>
+          </div>
+        </div>
+
+        <div role="article" aria-posinset="3" data-pagelet="ProfileTimeline">
+          <header>
+            <h3>
+              <a href="/ada.operator" data-hovercard="/ajax/hovercard/user.php?id=100001234567890" role="link">
+                <img src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_ada_40.jpg" width="40" height="40" alt="" />
+                <span>Ada Operator</span>
+              </a>
+            </h3>
+            <a href="/ada.operator/permalink.php?story_fbid=500000000000003&amp;id=100001234567890" aria-label="March 7, 2024 at 6:45 PM" role="link">
+              March 7, 2024
+            </a>
+          </header>
+
+          <div data-ad-preview="message" dir="auto">
+            <span>Post three text with a recorded video attachment.</span>
+          </div>
+
+          <div data-testid="post_media">
+            <video
+              src="https://scontent.xx.fbcdn.net/v/video_ada_03.mp4"
+              poster="https://scontent.xx.fbcdn.net/v/video_ada_03_poster.jpg"
+              width="600"
+              height="340"
+            ></video>
+          </div>
+
+          <div>
+            <span aria-label="12 reactions">12</span>
+            <a href="/ada.operator/permalink.php?story_fbid=500000000000003&amp;id=100001234567890" role="link">7 comments</a>
+            <span aria-label="2 shares">2 shares</span>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </body>
+</html>

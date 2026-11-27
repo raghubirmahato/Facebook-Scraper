@@ -1,0 +1,57 @@
+<!doctype html>
+<!--
+  fixtures/dom/friends.html - friend list page for the friends extractor.
+  Served from 127.0.0.1 at /ada.operator/friends.
+  The four rows deliberately exercise every id fallback the extractor must support:
+    1. listitem data-id + profile.php?id href
+    2. data-hovercard only (the href carries no id)
+    3. bare numeric profile path /100004
+    4. listitem data-id with a plain profile.php href
+  The progressbar + rel=next anchor are the pagination hooks.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Friends | Facebook</title>
+    <link rel="canonical" href="/ada.operator/friends" />
+  </head>
+  <body>
+    <div role="main">
+      <h2>Friends</h2>
+      <div role="list" aria-label="Friends list">
+        <div role="listitem" data-id="100002">
+          <a href="/profile.php?id=100002" data-hovercard="/ajax/hovercard/user.php?id=100002" aria-label="Grace Friend" role="link">
+            <img src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_100002.jpg" width="60" height="60" alt="" />
+            <span>Grace Friend</span>
+          </a>
+        </div>
+
+        <div role="listitem">
+          <a href="/profile.php?username=linus.friend" data-hovercard="/ajax/hovercard/user.php?id=100003" role="link">
+            <img data-src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_100003.jpg" width="60" height="60" alt="" />
+            <span>Linus Friend</span>
+          </a>
+        </div>
+
+        <div role="listitem">
+          <a href="/100004" role="link">
+            <img src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_100004.jpg" width="60" height="60" alt="" />
+            <span>Margaret Friend</span>
+          </a>
+        </div>
+
+        <div role="listitem" data-id="100006">
+          <a href="/profile.php?id=100006" role="link">
+            <span>Alan Friend</span>
+          </a>
+        </div>
+      </div>
+
+      <div role="progressbar" aria-label="Loading more friends"></div>
+
+      <div>
+        <a rel="next" href="/ada.operator/friends?page=2&cursor=abc123" role="link">Next</a>
+      </div>
+    </div>
+  </body>
+</html>

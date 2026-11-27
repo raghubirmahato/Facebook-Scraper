@@ -1,0 +1,31 @@
+# dependencies
+node_modules/
+
+# browser profiles: live session cookies, cache, and per-profile state (.state/)
+profiles/
+.state/
+*.state
+
+# secrets: the real config is local-only (config.example.json is the committed template)
+config.json
+.env
+.env.*
+*.pem
+
+# runtime artefacts
+logs/
+evidence/
+out/
+*.log
+
+# throwaway
+*.tmp
+tmp/
+coverage/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,104 @@
+<!doctype html>
+<!--
+  fixtures/dom/group.html - group surface for the group/page extractor.
+  Served from 127.0.0.1 at /groups/123456789 so the URL itself carries the group id.
+  Exposes the group header (name, description, category, member count, cover) and a two-post feed;
+  the posts must come back normalised with parentId = 123456789.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Dhaka Security Researchers | Facebook</title>
+    <meta property="fb:group_id" content="123456789" />
+    <meta property="og:title" content="Dhaka Security Researchers" />
+  </head>
+  <body>
+    <div role="main">
+      <div data-pagelet="GroupHeader_CoverPhoto" aria-label="Cover photo">
+        <img
+          src="https://scontent.xx.fbcdn.net/v/t39.30808-6/cover_group_security.jpg"
+          width="1200"
+          height="400"
+          alt=""
+        />
+      </div>
+
+      <div data-pagelet="GroupHeader_Title">
+        <h1>Dhaka Security Researchers</h1>
+        <div>
+          <span>Public group</span>
+          <a href="/pages/category/Community/" role="link">Community</a>
+        </div>
+      </div>
+
+      <div data-pagelet="GroupHeader_Description">
+        <div dir="auto">
+          <span>Independent security research collective for public-interest disclosure and defensive tooling.</span>
+        </div>
+      </div>
+
+      <div>
+        <a href="/groups/123456789/members" role="link"><span>128K members</span></a>
+      </div>
+
+      <div role="feed" aria-label="Group posts">
+        <div
+          role="article"
+          aria-posinset="1"
+          data-pagelet="GroupFeed"
+          data-ft='{"top_level_post_id":"600000000000001","mf_story_key":"600000000000001"}'
+        >
+          <header>
+            <h3>
+              <a href="/profile.php?id=100009" role="link">
+                <img src="https://scontent.xx.fbcdn.net/v/t1.0-1/avatar_100009.jpg" width="40" height="40" alt="" />
+                <span>Rafi Member</span>
+              </a>
+            </h3>
+            <a href="/groups/123456789/posts/600000000000001" aria-label="March 8, 2024 at 11:30 AM" role="link">
+              <abbr data-utime="1710006600" class="timestamp">March 8, 2024</abbr>
+            </a>
+          </header>
+
+          <div data-ad-preview="message" dir="auto">
+            <span>Group post one: notes from the weekend capture-the-flag session.</span>
+          </div>
+
+          <div data-testid="post_media">
+            <a href="/groups/123456789/photo.php?fbid=8800001" role="link">
+              <img src="https://scontent.xx.fbcdn.net/v/t39.30808-6/group_photo_01.jpg" width="600" height="400" alt="" />
+            </a>
+          </div>
+
+          <div>
+            <span aria-label="64 reactions">64</span>
+            <span aria-label="11 comments">11 comments</span>
+            <span aria-label="3 shares">3 shares</span>
+          </div>
+        </div>
+
+        <div role="article" aria-posinset="2" data-pagelet="GroupFeed">
+          <header>
+            <h3>
+              <a href="/profile.php?id=100010" role="link">
+                <span>Nadia Member</span>
+              </a>
+            </h3>
+            <a href="/groups/123456789/posts/600000000000002" role="link">
+              <time datetime="2024-03-09T08:15:00.000Z">March 9, 2024</time>
+            </a>
+          </header>
+
+          <div data-ad-preview="message" dir="auto">
+            <span>Group post two: the disclosure template is now pinned in the files tab.</span>
+          </div>
+
+          <div>
+            <span aria-label="34 reactions">34</span>
+            <span aria-label="8 comments">8 comments</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>

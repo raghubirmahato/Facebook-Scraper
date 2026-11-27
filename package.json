@@ -1,0 +1,20 @@
+{
+  "name": "facebook-account-scraper",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Stealth-first Facebook account scraper: anti-detection injection suite plus a checkpointed 24/7 harvesting daemon.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "login": "node src/cli.js login",
+    "scrape": "node src/cli.js scrape",
+    "daemon": "node src/cli.js daemon",
+    "stealth:check": "node src/cli.js stealth:check",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "playwright": "~1.65.1"
+  }
+}
