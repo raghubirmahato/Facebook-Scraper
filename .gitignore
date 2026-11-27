@@ -23,6 +23,9 @@ out/
 tmp/
 coverage/
 
+# DSH worktrees (isolated builder workspaces)
+.hackdev/worktrees/
+
 # editors / OS
 .vscode/
 .idea/
