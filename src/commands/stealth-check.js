@@ -51,7 +51,17 @@ export async function run(ctx) {
         language: nav.language,
         hardwareConcurrency: nav.hardwareConcurrency,
         deviceMemory: nav.deviceMemory,
-        screen: { width: screen.width, height: screen.height, colorDepth: screen.colorDepth, devicePixelRatio: window.devicePixelRatio },
+        screen: {
+          width: screen.width,
+          height: screen.height,
+          availWidth: screen.availWidth,
+          availHeight: screen.availHeight,
+          colorDepth: screen.colorDepth,
+          pixelDepth: screen.pixelDepth,
+          devicePixelRatio: window.devicePixelRatio,
+        },
+        maxTouchPoints: nav.maxTouchPoints,
+        cookieEnabled: nav.cookieEnabled,
         plugins: Array.from(plugins).map((p) => ({ name: p.name, filename: p.filename, description: p.description })),
         mimeTypes: Array.from(mimeTypes).map((m) => ({ type: m.type, suffixes: m.suffixes, description: m.description })),
         chrome: {

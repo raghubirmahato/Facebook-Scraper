@@ -196,6 +196,42 @@ export function writeJsonAtomic(filePath, value, { indent = 2, eol = '\n' } = {}
 }
 
 /**
+ * Write to a file atomically. Strings are written verbatim; any other value is JSON-serialized.
+ * This is the convenience writer used by commands for manifests, checkpoints and CSV text.
+ * @param {string} filePath relative paths resolve against the project root
+ * @param {string|object|Array|number|boolean|null} data
+ * @returns {string} the absolute path written
+ */
+export function writeJsonFile(filePath, data) {
+  const absolute = path.isAbsolute(filePath) ? path.resolve(filePath) : fromRoot(filePath);
+  const body = typeof data === 'string'
+    ? data
+    : `${JSON.stringify(data, null, 2)}\n`;
+  return writeFileAtomic(absolute, body);
+}
+
+/**
+ * Append one JSON object per line to a file, creating it if needed.
+ * Each line is terminated with `\n`. The file is opened, appended and closed per call so
+ * concurrent writers (daemon cycle vs manual scrape) don't lose lines.
+ * @param {string} filePath relative paths resolve against the project root
+ * @param {object} record
+ * @returns {string} the absolute path written to
+ */
+export function appendJsonLines(filePath, record) {
+  const absolute = path.isAbsolute(filePath) ? path.resolve(filePath) : fromRoot(filePath);
+  ensureDir(path.dirname(absolute));
+  const line = JSON.stringify(record) + '\n';
+  const fd = fs.openSync(absolute, 'a');
+  try {
+    fs.writeSync(fd, line);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return absolute;
+}
+
+/**
  * Read and parse a JSON file. Strips a UTF-8 BOM (PowerShell 5.1 writes one with `Set-Content -Encoding UTF8`).
  *
  * @param {string} filePath relative paths resolve against the project root

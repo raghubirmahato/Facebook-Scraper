@@ -220,6 +220,7 @@ const GREASE_VERSIONS = Object.freeze(['8', '99', '24']);
 export const BASE_STEP_NAMES = Object.freeze([
   'webdriver',
   'identity',
+  'display',
   'plugins',
   'userAgentData',
   'chrome',
@@ -243,6 +244,16 @@ function integerInRange(value, fallback, name, min, max) {
     throw new RangeError(`base: ctx.${name} must be between ${min} and ${max} (got ${value})`);
   }
   return value;
+}
+
+/** Accept the finite positive ratios real displays use (0.5 .. 4); fall back to 1. */
+function normalizePixelRatio(value) {
+  if (value === undefined || value === null) return 1;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number <= 0 || number > 8) {
+    throw new RangeError(`base: ctx.screen.devicePixelRatio must be a positive ratio <= 8 (got ${JSON.stringify(value)})`);
+  }
+  return number;
 }
 
 function copyBrands(list) {
@@ -329,6 +340,16 @@ export function buildBasePlan(ctx) {
   );
   const deviceMemory = integerInRange(ctx.deviceMemory, DEFAULTS.deviceMemory, 'deviceMemory', 1, 1024);
 
+  // Display metrics. Playwright already sizes the screen from the same fingerprint; this plan is what
+  // the page-level accessors report, so the two can never disagree.
+  const screenSource = ctx.screen && typeof ctx.screen === 'object' && !Array.isArray(ctx.screen) ? ctx.screen : {};
+  const screen = {
+    width: integerInRange(screenSource.width, 1920, 'screen.width', 200, 16384),
+    height: integerInRange(screenSource.height, 1080, 'screen.height', 200, 16384),
+    colorDepth: integerInRange(screenSource.colorDepth, 24, 'screen.colorDepth', 15, 48),
+    devicePixelRatio: normalizePixelRatio(screenSource.devicePixelRatio),
+  };
+
   const seed = typeof ctx.seed === 'string' && ctx.seed.trim() !== '' ? ctx.seed.trim() : '';
   if (seed === '') {
     throw new TypeError('base: ctx.seed is required (a fingerprint must never rotate mid-session)');
@@ -362,6 +383,9 @@ export function buildBasePlan(ctx) {
     languages,
     hardwareConcurrency,
     deviceMemory,
+    screen,
+    maxTouchPoints: 0,
+    cookieEnabled: true,
     majorVersion,
     uaFullVersion,
     brands,
@@ -669,6 +693,65 @@ function installBaseHardening(plan) {
         return plan.appVersion;
       },
       { as: 'appVersion', enumerable: true },
+    );
+  });
+
+  // ---------------------------------------------------------------------------------------------
+  // 2b. display surface: screen metrics, devicePixelRatio, touch points, cookie flag
+  // ---------------------------------------------------------------------------------------------
+  step('display', function () {
+    var ScreenPrototype = root.Screen && root.Screen.prototype;
+    if (ScreenPrototype) {
+      var metrics = [
+        ['width', plan.screen.width],
+        ['height', plan.screen.height],
+        ['availWidth', plan.screen.width],
+        ['availHeight', plan.screen.height],
+        ['colorDepth', plan.screen.colorDepth],
+        ['pixelDepth', plan.screen.colorDepth],
+      ];
+      for (var i = 0; i < metrics.length; i += 1) {
+        (function (name, value) {
+          S.defineGetter(
+            ScreenPrototype,
+            name,
+            function () {
+              return value;
+            },
+            { as: name, enumerable: true },
+          );
+        })(metrics[i][0], metrics[i][1]);
+      }
+    }
+    // `window.devicePixelRatio` is an own accessor of the window in Chrome.
+    try {
+      S.defineGetter(
+        root,
+        'devicePixelRatio',
+        function () {
+          return plan.screen.devicePixelRatio;
+        },
+        { as: 'devicePixelRatio', enumerable: true },
+      );
+    } catch (err) {
+      /* a window that refuses the override keeps its launch-time ratio */
+    }
+    // Desktop coherence: no touch points and cookies enabled (both are sampled by fingerprinters).
+    S.defineGetter(
+      NavigatorPrototype,
+      'maxTouchPoints',
+      function () {
+        return plan.maxTouchPoints;
+      },
+      { as: 'maxTouchPoints', enumerable: true },
+    );
+    S.defineGetter(
+      NavigatorPrototype,
+      'cookieEnabled',
+      function () {
+        return plan.cookieEnabled;
+      },
+      { as: 'cookieEnabled', enumerable: true },
     );
   });
 

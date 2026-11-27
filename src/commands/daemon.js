@@ -1,23 +1,68 @@
 /**
  * daemon — 24/7 supervisor: target cycles, checkpoints, watchdog, challenge handling.
  *
- * Usage: daemon [--profile <name>] [--max-cycles <n>] [--json]
+ * Usage: daemon [--profile <name>] [--max-cycles <n>] [--target <id>] [--json]
+ *
+ * Wiring notes (contract-compliant):
+ * - Rate limiter comes from `createRateLimiter({...rateLimit, clock, sleep, logger})` — not a class.
+ * - Quiet hours: `normalizeQuietHours()` + `isQuietHours()` from rate/quiet-hours.js.
+ * - Backoff: `createBackoff({baseMs, factor, capMs, maxRetries})` — next() returns a delay or 'BACKOFF_EXHAUSTED'.
+ * - Evidence: captureEvidence(page, {profile, target, kind}) and pruneEvidence(dir, {retainDays, logger}).
+ * - Session health: markSessionUsed/updateSessionHealth/rotateSession from session/store.js.
+ * - resolveSession is re-exported from stealth/launch.js (see src/stealth/launch.js).
+ * - writeJsonFile/appendJsonLines live in util/paths.js.
  */
 import { chromium } from 'playwright';
-import { pathExists, projectRoot, readJsonFile, writeJsonFile, ensureDir } from '../util/paths.js';
-import { launchStealthContext, resolveSession } from '../stealth/launch.js';
-import { runExtractors, useExtractors } from '../scraper/extractors/index.js';
+import path from 'node:path';
+import {
+  pathExists,
+  projectRoot,
+  readJsonFile,
+  writeJsonFile,
+  ensureDir,
+  appendJsonLines,
+} from '../util/paths.js';
+import {
+  launchStealthContext,
+  resolveSession,
+} from '../stealth/launch.js';
+import { useExtractors } from '../scraper/extractors/index.js';
 import { attachGraphqlInterceptor } from '../scraper/graphql/interceptor.js';
+import { loadCheckpoint, saveCheckpoint, filterNew, rememberKeys } from '../scraper/checkpoint.js';
+import { gotoWithRetry } from '../util/retry.js';
 import { classifyResponse, detectPageChallenge } from '../daemon/challenge.js';
-import { createBackoff, BackoffExhausted } from '../daemon/backoff.js';
+import { createBackoff } from '../daemon/backoff.js';
 import { captureEvidence, pruneEvidence } from '../daemon/evidence.js';
-import { createHealthStoreForProfile, markSessionUsed, updateSessionHealth, rotateSession } from '../session/store.js';
+import {
+  markSessionUsed,
+  updateSessionHealth,
+  rotateSession,
+} from '../session/store.js';
 import { createProxyRotatorFromConfig } from '../daemon/proxy-rotation.js';
-import { RateLimiter, QuietHours } from '../rate/index.js';
+import { createRateLimiter } from '../rate/index.js';
+import { normalizeQuietHours, isQuietHours } from '../rate/quiet-hours.js';
 import { createLogger } from '../logger.js';
 import { ConfigError } from '../config.js';
 
 const HEARTBEAT_FILE = '.hackdev/daemon-heartbeat';
+
+/** Choose the DOM extractor set for a target kind (group-page covers both groups and pages). */
+function extractorsForKind(kind) {
+  switch (String(kind ?? '').toLowerCase()) {
+    case 'profile':
+      return ['profile'];
+    case 'friends':
+      return ['friends'];
+    case 'timeline':
+    case 'posts':
+      return ['timeline'];
+    case 'group':
+    case 'page':
+      return ['group-page'];
+    default:
+      return ['profile', 'friends', 'timeline', 'group-page'];
+  }
+}
 
 /**
  * @param {object} ctx CLI context
@@ -29,12 +74,15 @@ export async function run(ctx) {
   const maxCycles = argv.findIndex((a) => a === '--max-cycles') >= 0 ? parseInt(argv[argv.indexOf('--max-cycles') + 1], 10) : config.daemon?.maxCycles ?? 0;
   const targetId = argv.findIndex((a) => a === '--target') >= 0 ? argv[argv.indexOf('--target') + 1] : null;
 
-  // Resolve session + health store
-  const session = await resolveSession(profile, config);
-  const healthStore = createHealthStoreForProfile(profile, config);
+  // Resolve session (second arg is the store options bag: {now, seed, force, logger})
+  const session = await resolveSession(profile, {});
   const proxyRotator = createProxyRotatorFromConfig(config, profile);
-  const rateLimiter = new RateLimiter(config.rateLimit, { clock: Date.now });
-  const quietHours = config.quietHours?.enabled ? new QuietHours(config.quietHours) : null;
+  const rateLimiter = createRateLimiter({
+    ...config.rateLimit,
+    clock: Date.now,
+    logger: logger.child({ component: 'rate-limiter' }),
+  });
+  const quietHoursCfg = normalizeQuietHours(config.quietHours ?? {});
 
   // Install signal handlers for graceful shutdown
   let shuttingDown = false;
@@ -51,28 +99,44 @@ export async function run(ctx) {
   process.on('SIGTERM', () => shutdown('SIGTERM'));
 
   let cycle = 0;
-  let browser = null;
-  let context = null;
-  let page = null;
   let closeBrowser = null;
+  let page = null;
 
   const writeHeartbeat = async () => {
     try {
-      writeJsonFile(HEARTBEAT_FILE, { pid: process.pid, cycle, timestamp: new Date().toISOString() });
+      writeJsonFile(HEARTBEAT_FILE, {
+        pid: process.pid,
+        cycle,
+        profile: profile.name,
+        timestamp: new Date().toISOString(),
+      });
     } catch {}
   };
 
   const launchFresh = async () => {
     if (closeBrowser) await closeBrowser();
-    const res = await launchStealthContext(session, {
+    // Merge profile config (userDataDir/browser/fingerprint) with the persisted session record (seed).
+    const res = await launchStealthContext({ ...profile, ...session }, {
       headless: true,
       stealth: true,
       profileUserDataDir: profile.userDataDir,
     });
-    browser = res.browser;
-    context = res.context;
     closeBrowser = res.close;
-    page = await context.newPage();
+    page = await res.context.newPage();
+    return res.context;
+  };
+
+  /** A crashed renderer or a closed page must be replaced before the next cycle touches it. */
+  const ensureBrowserHealthy = async () => {
+    let healthy = false;
+    try {
+      healthy = Boolean(page) && !page.isClosed();
+    } catch {
+      healthy = false;
+    }
+    if (healthy) return;
+    logger.warn('browser page unavailable; relaunching');
+    await launchFresh();
   };
 
   await launchFresh();
@@ -82,13 +146,17 @@ export async function run(ctx) {
       cycle++;
       logger.info('daemon cycle start', { cycle });
       await writeHeartbeat();
+      await ensureBrowserHealthy();
+
+      try {
 
       // Check quiet hours
-      if (quietHours && quietHours.isQuiet(Date.now())) {
-        const waitMs = quietHours.waitUntilQuietEnds(Date.now());
-        logger.info('quiet hours active, sleeping', { waitMs });
-        await new Promise((r) => setTimeout(r, waitMs));
-        if (shuttingDown) break;
+      if (quietHoursCfg.enabled && quietHoursCfg.valid) {
+        if (isQuietHours(Date.now(), quietHoursCfg)) {
+          logger.info('quiet hours active, sleeping until window ends');
+          await new Promise((r) => setTimeout(r, 300000)); // sleep 5 min and re-check
+          if (shuttingDown) break;
+        }
       }
 
       // Rate limiter acquire
@@ -104,13 +172,6 @@ export async function run(ctx) {
       if (targetId) {
         const one = targets.find((t) => t.id === targetId);
         if (!one) throw new ConfigError(`target not found: ${targetId}`, { field: 'target' });
-        if (!one.profiles || one.profiles.includes(profile.name)) {
-          // proceed
-        } else {
-          logger.warn('target filtered by profile', { target: targetId, profile: profile.name });
-          await new Promise((r) => setTimeout(r, config.daemon?.cycleDelayMs ?? 30000));
-          continue;
-        }
       }
 
       let cycleRecords = [];
@@ -125,53 +186,73 @@ export async function run(ctx) {
           baseUrl: config.baseUrl,
           graphqlPathPrefix: config.graphqlPathPrefix,
           logger: logger.child({ component: 'graphql' }),
-          maxRecords: config.daemon?.perRunBudget ?? 200,
         });
 
         try {
-          await page.goto(target.url, { waitUntil: 'domcontentloaded', timeout: 45000 });
+          await gotoWithRetry(page, target.url, {
+            logger: logger.child({ component: 'nav' }),
+            timeout: config.browser?.timeoutMs ?? 45000,
+          });
 
           // Challenge detection
           const challenge = await detectPageChallenge(page);
           if (challenge.isChallenge) {
             logger.warn('challenge detected', { target: target.id, kind: challenge.kind });
             anyChallenge = true;
-            await captureEvidence(page, profile.name, target.id, 'challenge', logger);
-            // Backoff
-            const challengeBackoff = createBackoff(config.daemon?.challengeBackoff);
+            await captureEvidence(page, {
+              profile: profile.name,
+              target: target.id,
+              kind: challenge.kind,
+              reason: challenge.reasons.join('; '),
+            });
+            // Exponential backoff
+            const challengeBackoff = createBackoff(config.daemon?.challengeBackoff ?? {});
             let delay = challengeBackoff.next();
             while (delay !== 'BACKOFF_EXHAUSTED') {
               logger.info('challenge backoff', { delayMs: delay });
               await new Promise((r) => setTimeout(r, delay));
               delay = challengeBackoff.next();
             }
-            healthStore.recordChallenge({ cooldownOverride: config.daemon?.cooldownMs });
+            updateSessionHealth(profile, session.sessionId, { healthy: false, logger });
             // Rotate profile/proxy
             if (config.daemon?.rotateOnUnhealthy) {
-              await rotateSession(session, profile, config, healthStore);
+              await rotateSession(profile, {
+                reason: `challenge:${challenge.kind}`,
+                logger: logger.child({ component: 'rotation' }),
+              });
               await launchFresh();
             }
             interceptor.detach();
             break; // end this cycle
           }
 
-          // Extract
-          const domRecords = await runExtractors(page, target, { logger });
-          const graphqlRecords = interceptor.flush();
-          const merged = await useExtractors(page, target, { logger, domRecords, graphqlRecords, dedupe: true });
-          cycleRecords.push(...merged);
+          // Extract: DOM extractors for this target kind, merged with the GraphQL interception.
+          const glue = useExtractors({
+            page,
+            target: target.id,
+            profileId: profile.name,
+            baseUrl: config.baseUrl,
+            graphql: interceptor,
+            logger,
+          });
+          await glue.runAll({ extractors: extractorsForKind(target.kind) });
+          const merged = await glue.flush();
+
+          // Incremental filter: only records this target has not exported before.
+          const checkpoint = loadCheckpoint(profile.checkpointDir, target.id, { logger });
+          const keys = checkpoint?.keys ?? new Set();
+          const { fresh, addedKeys } = filterNew(merged, keys);
+          cycleRecords.push(...fresh);
 
           interceptor.detach();
 
-          // Write checkpoint
-          if (target.incremental && merged.length > 0) {
-            const outDir = path.join(projectRoot(), 'out', profile.name);
-            await ensureDir(outDir);
-            const checkpointPath = path.join(outDir, `.checkpoint-${target.id}.json`);
-            writeJsonFile(checkpointPath, {
-              targetId: target.id,
+          // Persist the resume index so the next cycle skips what this one exported.
+          if (merged.length > 0) {
+            rememberKeys(keys, addedKeys);
+            saveCheckpoint(profile.checkpointDir, target.id, {
+              keys,
               lastCursor: merged[merged.length - 1].data?.timestamp ?? null,
-              timestamp: new Date().toISOString(),
+              logger,
             });
           }
 
@@ -180,22 +261,27 @@ export async function run(ctx) {
         } catch (err) {
           interceptor.detach();
           logger.error('target error', { target: target.id, error: err });
-          await captureEvidence(page, profile.name, target.id, 'error', logger);
-          healthStore.recordChallenge(); // treat as challenge for backoff
+          await captureEvidence(page, {
+            profile: profile.name,
+            target: target.id,
+            kind: 'error',
+            reason: err?.message ?? String(err),
+          });
+          updateSessionHealth(profile, session.sessionId, { healthy: false, logger });
           break;
         }
       }
 
       // Write output for this cycle
       if (cycleRecords.length > 0) {
-        const outDir = path.join(projectRoot(), 'out', profile.name);
+        const outDir = path.join(config.output.dir, profile.name);
         await ensureDir(outDir);
         const runId = new Date().toISOString().replace(/[:.]/g, '-');
         const jsonlPath = path.join(outDir, `run-${runId}.jsonl`);
         const manifestPath = path.join(outDir, `run-${runId}.manifest.json`);
 
         for (const record of cycleRecords) {
-          await import('../util/paths.js').then((m) => m.appendJsonLines(jsonlPath, record));
+          appendJsonLines(jsonlPath, record);
         }
 
         const manifest = {
@@ -211,19 +297,52 @@ export async function run(ctx) {
 
       // Health update
       if (!anyChallenge) {
-        healthStore.recordSuccess();
+        updateSessionHealth(profile, session.sessionId, { healthy: true, logger });
       }
-      markSessionUsed(session, profile, config, { lastCycle: cycle, records: cycleRecords.length });
+      markSessionUsed(profile, session.sessionId, {
+        healthy: !anyChallenge,
+        logger,
+      });
 
       // Prune evidence
       if (config.evidence?.retainDays) {
-        await pruneEvidence(config.evidence.dir, config.evidence.retainDays, logger);
+        await pruneEvidence(config.evidence.dir, {
+          retainDays: config.evidence.retainDays,
+          logger: logger.child({ component: 'evidence' }),
+        });
       }
 
       // Cycle delay
       const cycleDelay = config.daemon?.cycleDelayMs ?? 30000;
       logger.debug('cycle delay', { delayMs: cycleDelay });
       await new Promise((r) => setTimeout(r, cycleDelay));
+      } catch (cycleError) {
+        // One bad cycle must never end a 24/7 run: log it, save evidence, back off, relaunch.
+        logger.error('daemon cycle failed', { cycle, error: cycleError });
+        try {
+          await captureEvidence(page, {
+            profile: profile.name,
+            target: targetId ?? 'cycle',
+            kind: 'cycle-error',
+            reason: cycleError?.message ?? String(cycleError),
+          });
+        } catch {
+          /* evidence is best effort */
+        }
+        const crashBackoff = createBackoff(config.daemon?.crashBackoff ?? {});
+        const crashDelay = crashBackoff.next();
+        if (crashDelay !== 'BACKOFF_EXHAUSTED') {
+          logger.info('crash backoff', { delayMs: crashDelay });
+          await new Promise((r) => setTimeout(r, crashDelay));
+        } else {
+          logger.error('crash backoff exhausted; continuing with the next cycle');
+        }
+        try {
+          await launchFresh();
+        } catch (relaunchError) {
+          logger.error('browser relaunch failed', { error: relaunchError });
+        }
+      }
     }
 
     logger.info('daemon finished', { cycles: cycle });
@@ -234,7 +353,6 @@ export async function run(ctx) {
   } finally {
     if (closeBrowser) await closeBrowser();
     await rateLimiter.close();
-    await healthStore.close();
   }
 }
 

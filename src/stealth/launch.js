@@ -28,6 +28,10 @@ import { PROXY_PROTOCOLS, isPlainObject } from '../config.js';
 import { ensureDir } from '../util/paths.js';
 import { StealthError, applyStealth, buildStealthContext, loadBuiltinModules, resolveUserAgent } from './manager.js';
 
+// Re-exported so command modules can resolve a session and launch in one import.
+// (The implementation lives in src/session/store.js; this keeps the public launch surface complete.)
+export { resolveSession } from '../session/store.js';
+
 /**
  * Arguments every stealth launch carries. Deliberately conservative: background throttling and
  * occlusion flags stop a minimised or headless window from freezing timers mid-scrape, and nothing

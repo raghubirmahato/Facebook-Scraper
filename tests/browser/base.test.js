@@ -247,6 +247,7 @@ test('the base plan refuses contexts that cannot describe a real desktop Chrome'
   assert.deepEqual([...BASE_STEP_NAMES], [
     'webdriver',
     'identity',
+    'display',
     'plugins',
     'userAgentData',
     'chrome',
