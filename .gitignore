@@ -25,6 +25,7 @@ coverage/
 
 # DSH worktrees (isolated builder workspaces)
 .hackdev/worktrees/
+.hackdev/daemon-heartbeat
 
 # editors / OS
 .vscode/
